@@ -1,102 +1,88 @@
-import 'package:repo_analyzer/rea.dart';
+import 'models/models.dart';
 
+/// Visual helpers for terminal output: heatbars, stability trends, and
+/// weighted component breakdown.
 class Visualizer {
-  /// Generates an ASCII heatbar for a score (0-100)
-  /// Example: [##########----------] 50%
+  // -------------------------------------------------------------------------
+  // ASCII heatbar
+  // -------------------------------------------------------------------------
+
+  /// Generates an ASCII progress-bar representation of [score] (0–100).
+  ///
+  /// Example output: `[##########----------] 50%`
   static String generateHeatBar(int score, {int width = 20}) {
     final filled = (score / 100 * width).round().clamp(0, width);
     final empty = width - filled;
-
-    final bar = '#' * filled + '-' * empty;
-    return '[$bar] $score%';
+    return '[${'#' * filled}${'-' * empty}] $score%';
   }
 
-  /// Calculates stability trend by comparing two sets of file histories
-  /// Returns: ↑ (worse), ↓ (better), → (stable)
+  // -------------------------------------------------------------------------
+  // Stability trend
+  // -------------------------------------------------------------------------
+
+  /// Compares [recentScores] (e.g. last N commits) with [previousScores]
+  /// (e.g. last 2N commits) and returns a human-readable trend label.
   static String calculateStabilityTrend(
     Map<String, int> recentScores,
     Map<String, int> previousScores,
   ) {
-    if (recentScores.isEmpty || previousScores.isEmpty) {
-      return '→'; // No data to compare
-    }
+    if (recentScores.isEmpty || previousScores.isEmpty) return '→ Stable';
 
-    // Calculate average scores
     final recentAvg =
         recentScores.values.reduce((a, b) => a + b) / recentScores.length;
-    final previousAvg =
+    final prevAvg =
         previousScores.values.reduce((a, b) => a + b) / previousScores.length;
+    final diff = recentAvg - prevAvg;
 
-    final diff = recentAvg - previousAvg;
-
-    if (diff > 5) return 'Volatile ↑'; // Getting worse
-    if (diff < -5) return 'Getting Better ↓'; // Getting better
-    return 'Stable →'; // Stable
+    if (diff > 5) return 'Volatile ↑ (getting worse)';
+    if (diff < -5) return 'Improving ↓ (getting better)';
+    return '→ Stable';
   }
 
-  /// Simple progress indicator
-  static void showProgress(String message) {
-    // Simple dot animation would require async, so just print message
-    print('$message...');
-  }
+  // -------------------------------------------------------------------------
+  // Weighted component breakdown
+  // -------------------------------------------------------------------------
 
-  /// Color code for risk level (using ANSI codes)
-  static String colorizeRisk(String riskLevel) {
-    switch (riskLevel) {
-      case 'CRITICAL':
-        return '\x1B[31m$riskLevel\x1B[0m'; // Red
-      case 'HIGH':
-        return '\x1B[33m$riskLevel\x1B[0m'; // Yellow
-      case 'MEDIUM':
-        return '\x1B[36m$riskLevel\x1B[0m'; // Cyan
-      case 'LOW':
-        return '\x1B[32m$riskLevel\x1B[0m'; // Green
-      default:
-        return riskLevel;
-    }
-  }
-
-  /// Format score with color
-  static String colorizeScore(int score) {
-    if (score >= 80) return '\x1B[31m$score\x1B[0m'; // Red
-    if (score >= 60) return '\x1B[33m$score\x1B[0m'; // Yellow
-    if (score >= 40) return '\x1B[36m$score\x1B[0m'; // Cyan
-    return '\x1B[32m$score\x1B[0m'; // Green
-  }
-
-  /// Calculate weighted components for display
+  /// Returns a human-readable breakdown of the three score components for
+  /// side-by-side display in the `--weighted` column.
+  ///
+  /// The component values are kept consistent with [MetricsEngine]'s formula.
   static String calculateWeightedComponents(
     RiskReport report,
     FileHistory history,
   ) {
-    // Calculate individual component scores
-    // These weights should match what MetricsEngine uses
-    final changeFrequency = (history.changeCount * 0.4).toInt();
+    final churn = (history.changeCount * 2).clamp(0, 50);
 
-    final uniqueAuthors = history.commits
-        .map((c) => c.authorEmail)
-        .toSet()
-        .length;
-    final authorComplexity = (uniqueAuthors * 0.3).toInt();
-
-    // Calculate recency score (more recent changes = higher score)
-    int recencyScore = 0;
-    if (history.commits.isNotEmpty) {
-      final latestCommit = history.commits.first.date;
-      final now = DateTime.now();
-      final daysSinceLastChange = now.difference(latestCommit).inDays;
-
-      if (daysSinceLastChange < 7) {
-        recencyScore = 30;
-      } else if (daysSinceLastChange < 30) {
-        recencyScore = 20;
-      } else if (daysSinceLastChange < 90) {
-        recencyScore = 10;
+    final now = DateTime.now();
+    var recency = 0.0;
+    for (final commit in history.commits) {
+      final age = now.difference(commit.date).inDays;
+      if (age <= 7) {
+        recency += 3.0;
+      } else if (age <= 30) {
+        recency += 1.0;
       } else {
-        recencyScore = 5;
+        recency += 0.1;
       }
     }
+    final recencyScore = recency.clamp(0, 30).round();
 
-    return 'Freq:$changeFrequency   Auth:$authorComplexity    Rec:$recencyScore';
+    final authors = history.commits.map((c) => c.authorEmail).toSet().length;
+    final authorScore = authors > 3
+        ? 20
+        : authors > 1
+            ? 5
+            : 0;
+
+    return 'Churn:${_pad(churn, 3)}  '
+        'Recency:${_pad(recencyScore, 3)}  '
+        'Authors:${_pad(authorScore, 3)}';
   }
+
+  // -------------------------------------------------------------------------
+  // Internal
+  // -------------------------------------------------------------------------
+
+  static String _pad(int value, int width) =>
+      value.toString().padLeft(width, ' ');
 }

@@ -4,7 +4,7 @@ A powerful CLI tool designed to identify "hotspots" in your git repository—fil
 
 ## 🚀 Features
 
--   **Entropy Analysis**: Claculate "Risk Scores" (0-100) based on churn, recency, and complexity (bus factor).
+-   **Entropy Analysis**: Calculate "Risk Scores" (0-100) based on churn, recency, and complexity (bus factor).
 -   **Directory Analysis**: Automatically aggregate risk scores across modules and folders to find architecture hotspots.
 -   **Interactive Mode**: Explore file history, author stats, and risk details directly in the terminal.
 -   **Diff Safety Check**: Compare your current branch against `main` or `staging` to catch risky changes before they merge.
@@ -21,7 +21,6 @@ You can activate the package globally to use the `rea` command anywhere:
 dart pub global activate --source path .
 # Then run:
 rea --help
-# Discalimer after making the changes, Delete the .dart_tool and activate it again
 ```
 
 ### Local Usage

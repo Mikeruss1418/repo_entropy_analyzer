@@ -1,134 +1,138 @@
 import 'dart:io';
 import 'dart:convert';
-import 'package:process_run/shell.dart';
-import 'package:path/path.dart' as context;
+import 'package:path/path.dart' as p;
 
+/// Performs all git operations required by the analyzer.
 class GitService {
-  /// Checks if git is installed and accessible in the system path.
+  // -------------------------------------------------------------------------
+  // Git availability & repository detection
+  // -------------------------------------------------------------------------
+
+  /// Returns `true` if `git` is installed and reachable on `PATH`.
   Future<bool> checkGitInstalled() async {
     try {
-      await runExecutableArguments('git', ['--version']);
-      return true;
+      final result = await Process.run('git', ['--version']);
+      return result.exitCode == 0;
     } catch (_) {
       return false;
     }
   }
 
-  /// Checks if the given path is a git repository, climbing up if necessary.
+  /// Walks up from [startPath] looking for a `.git` directory/file.
+  /// Returns the absolute path to the repository root, or `null` if not found.
   Future<String?> findGitRoot(String startPath) async {
-    var dir = Directory(startPath);
+    final dir = Directory(startPath);
     if (!await dir.exists()) return null;
 
-    var currentPath = dir.absolute.path;
+    var current = dir.absolute.path;
     while (true) {
-      final gitPath = context.join(currentPath, '.git');
+      final gitPath = p.join(current, '.git');
       if (await Directory(gitPath).exists() || await File(gitPath).exists()) {
-        return currentPath;
+        return current;
       }
-
-      final parent = Directory(currentPath).parent;
-      if (parent.path == currentPath) {
-        // Reached root
-        return null;
-      }
-      currentPath = parent.path;
+      final parent = Directory(current).parent;
+      if (parent.path == current) return null; // reached filesystem root
+      current = parent.path;
     }
   }
 
-  /// Retrieves the current branch name.
-  Future<String> getCurrentBranch(String path) async {
-    try {
-      final result = await runExecutableArguments('git', [
-        'rev-parse',
-        '--abbrev-ref',
-        'HEAD',
-      ], workingDirectory: path);
-      return result.stdout.toString().trim();
-    } catch (e) {
-      throw Exception('Failed to get current branch: $e');
-    }
+  /// Returns the name of the currently checked-out branch.
+  Future<String> getCurrentBranch(String repoPath) async {
+    final result = await _run(
+      ['rev-parse', '--abbrev-ref', 'HEAD'],
+      repoPath,
+      'get current branch',
+    );
+    return result.trim();
   }
 
-  /// Retrieves files changed between HEAD and the target branch.
-  /// Also includes uncommitted changes if local changes exist.
-  Future<List<String>> getChangedFiles(String path, String target) async {
-    try {
-      // 1. Files changed in commits between target..HEAD
-      // 2. Files changed in working directory (uncommitted)
-      // "git diff --name-only <target>" covers both if we are on HEAD.
+  // -------------------------------------------------------------------------
+  // Diff
+  // -------------------------------------------------------------------------
 
-      final result = await runExecutableArguments('git', [
-        'diff',
-        '--name-only',
-        target,
-      ], workingDirectory: path);
-
-      if (result.exitCode != 0) {
-        throw Exception('Git diff failed: ${result.stderr}');
-      }
-
-      return result.stdout
-          .toString()
-          .split('\n')
-          .map((l) => l.trim())
-          .where((l) => l.isNotEmpty)
-          .toList();
-    } catch (e) {
-      throw Exception('Failed to get diff: $e');
-    }
+  /// Returns the list of files that differ between [target] and the current
+  /// working tree (including staged and unstaged changes).
+  Future<List<String>> getChangedFiles(String repoPath, String target) async {
+    final output = await _run(
+      ['diff', '--name-only', target],
+      repoPath,
+      'get changed files',
+    );
+    return output
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
   }
 
-  /// Retrieves the git log with author and date info.
-  @Deprecated('Use getRawLogStream for better memory usage')
-  Future<String> getRawLog(String path, int limit) async {
-    try {
-      final result = await runExecutableArguments('git', [
+  // -------------------------------------------------------------------------
+  // Log (streaming — preferred)
+  // -------------------------------------------------------------------------
+
+  /// Streams the git log as individual lines.
+  ///
+  /// The format is:
+  /// ```
+  /// COMMIT_START|<hash>|<author-email>|<iso-date>
+  /// <file-path>
+  /// <file-path>
+  /// …
+  /// ```
+  ///
+  /// Throws if the git process exits with a non-zero code.
+  Stream<String> getRawLogStream(String repoPath, int limit) async* {
+    final process = await Process.start(
+      'git',
+      [
         'log',
         '--no-merges',
-        '--pretty=format:COMMIT_START|%ae|%ad',
+        '--pretty=format:COMMIT_START|%H|%ae|%ad',
         '--date=iso',
         '--name-only',
         '-n',
         '$limit',
-      ], workingDirectory: path);
+      ],
+      workingDirectory: repoPath,
+    );
 
-      if (result.exitCode != 0) {
-        throw Exception('Git command failed: ${result.stderr}');
-      }
-      return result.stdout.toString();
-    } catch (e) {
-      throw Exception('Failed to run git command: $e');
+    // Accumulate stderr in the background so we can surface it on failure.
+    final stderrBuffer = StringBuffer();
+    process.stderr
+        .transform(systemEncoding.decoder)
+        .listen(stderrBuffer.write);
+
+    yield* process.stdout
+        .transform(systemEncoding.decoder)
+        .transform(const LineSplitter());
+
+    final exitCode = await process.exitCode;
+    if (exitCode != 0) {
+      throw Exception(
+        'git log failed (exit $exitCode): ${stderrBuffer.toString().trim()}',
+      );
     }
   }
 
-  /// Retrieves the git log as a stream of lines.
-  Stream<String> getRawLogStream(String path, int limit) async* {
-    try {
-      final process = await Process.start('git', [
-        'log',
-        '--no-merges',
-        '--pretty=format:COMMIT_START|%ae|%ad',
-        '--date=iso',
-        '--name-only',
-        '-n',
-        '$limit',
-      ], workingDirectory: path);
+  // -------------------------------------------------------------------------
+  // Private helpers
+  // -------------------------------------------------------------------------
 
-      // We need to handle stderr as well, ideally
-      // For now, let's yield lines from stdout
-      // Using system encoding usually handles utf8
-      yield* process.stdout
-          .transform(SystemEncoding().decoder)
-          .transform(const LineSplitter());
-
-      final exitCode = await process.exitCode;
-      if (exitCode != 0) {
-        // We could yield an error or throw, but since it's a stream, throwing might end it.
-        // Let's assume emptiness if failed or throw.
-        // throw Exception('Git process failed with exit code $exitCode');
-      }
-    } catch (e) {
-      throw Exception('Failed to start git process: $e');
+  /// Runs a git command and returns trimmed stdout, throwing on non-zero exit.
+  Future<String> _run(
+    List<String> args,
+    String workingDirectory,
+    String description,
+  ) async {
+    final result = await Process.run(
+      'git',
+      args,
+      workingDirectory: workingDirectory,
+    );
+    if (result.exitCode != 0) {
+      throw Exception(
+        'Failed to $description: ${result.stderr.toString().trim()}',
+      );
     }
+    return result.stdout.toString();
   }
 }

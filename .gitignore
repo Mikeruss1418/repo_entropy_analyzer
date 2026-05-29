@@ -1,3 +1,26 @@
 # https://dart.dev/guides/libraries/private-files
 # Created by `dart pub`
 .dart_tool/
+.packages
+pubspec.lock
+
+# App-specific build outputs
+build/
+bin/rea
+bin/rea.exe
+rea
+rea.exe
+
+# REA generated reports
+rea_report.html
+rea_report.json
+
+# IDE configurations
+.idea/
+.vscode/
+*.iml
+*.iws
+
+# System files
+.DS_Store
+Thumbs.db

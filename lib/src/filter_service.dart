@@ -1,9 +1,10 @@
 import 'dart:io';
 import 'package:glob/glob.dart';
 
+/// Decides which files should be excluded from entropy analysis.
 class FilterService {
-  // Built-in Flutter/Dart generated file patterns
-  static const _generatedPatterns = [
+  /// Built-in patterns for generated Flutter/Dart files.
+  static const _builtinPatterns = [
     '**.g.dart',
     '**.freezed.dart',
     '**.mocks.dart',
@@ -12,7 +13,8 @@ class FilterService {
     '**.config.dart', // injectable
   ];
 
-  // Extension weights (higher = more important)
+  /// Weight assigned to each file extension.
+  /// A weight of `0.0` means the file is always ignored.
   static const _extensionWeights = {
     '.dart': 1.0,
     '.yaml': 0.5,
@@ -23,67 +25,60 @@ class FilterService {
     '.png': 0.05,
     '.jpg': 0.05,
     '.svg': 0.05,
-    '.lock': 0.0, // Completely ignore
+    '.lock': 0.0,
   };
 
-  final List<Glob> ignoreGlobs;
+  final List<Glob> _ignoreGlobs;
   final bool enableFiltering;
 
   FilterService({
     List<String> customIgnorePatterns = const [],
     this.enableFiltering = true,
-  }) : ignoreGlobs = [
-         ..._generatedPatterns.map((p) => Glob(p)),
-         ...customIgnorePatterns.map((p) => Glob(p)),
-       ];
+  }) : _ignoreGlobs = [
+          if (true) ..._builtinPatterns.map(Glob.new),
+          ...customIgnorePatterns.map(Glob.new),
+        ];
 
-  /// Loads .gitignore patterns from the given root directory
+  // -------------------------------------------------------------------------
+  // Public API
+  // -------------------------------------------------------------------------
+
+  /// Returns `true` if [path] should be excluded from analysis.
+  bool shouldIgnoreFile(String path) {
+    if (!enableFiltering) return false;
+    if (getFileWeight(path) == 0.0) return true;
+    return _ignoreGlobs.any((g) => g.matches(path));
+  }
+
+  /// Returns the importance weight (0.0–1.0) of a file based on its extension.
+  double getFileWeight(String path) {
+    for (final entry in _extensionWeights.entries) {
+      if (path.endsWith(entry.key)) return entry.value;
+    }
+    return 0.3; // default for unknown extensions (e.g. .ts, .kt, .swift)
+  }
+
+  /// Applies the file-extension weight to [baseScore].
+  int applyWeight(int baseScore, String path) =>
+      (baseScore * getFileWeight(path)).round();
+
+  // -------------------------------------------------------------------------
+  // .gitignore loading
+  // -------------------------------------------------------------------------
+
+  /// Reads `.gitignore` from [gitRoot] and returns its non-comment patterns.
   static Future<List<String>> loadGitIgnore(String gitRoot) async {
-    final gitIgnoreFile = File('$gitRoot/.gitignore');
-    if (!await gitIgnoreFile.exists()) return [];
+    final file = File('$gitRoot/.gitignore');
+    if (!await file.exists()) return const [];
 
     try {
-      final lines = await gitIgnoreFile.readAsLines();
+      final lines = await file.readAsLines();
       return lines
           .map((l) => l.trim())
           .where((l) => l.isNotEmpty && !l.startsWith('#'))
           .toList();
-    } catch (e) {
-      return [];
+    } catch (_) {
+      return const [];
     }
-  }
-
-  /// Returns true if the file should be ignored
-  bool shouldIgnoreFile(String path) {
-    if (!enableFiltering) return false;
-
-    // Check extension weight first (fastest)
-    final weight = getFileWeight(path);
-    if (weight == 0.0) return true;
-
-    // Check globs
-    // We assume path is relative to root, or we handle standard paths
-    // Git log usually returns relative paths from root
-    for (var glob in ignoreGlobs) {
-      if (glob.matches(path)) return true;
-    }
-
-    return false;
-  }
-
-  /// Returns the weight/priority of a file based on extension
-  double getFileWeight(String path) {
-    for (var entry in _extensionWeights.entries) {
-      if (path.endsWith(entry.key)) {
-        return entry.value;
-      }
-    }
-    return 0.3; // Default weight for unknown extensions
-  }
-
-  /// Apply weight to a score
-  int applyWeight(int baseScore, String path) {
-    final weight = getFileWeight(path);
-    return (baseScore * weight).round();
   }
 }
